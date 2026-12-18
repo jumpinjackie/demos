@@ -154,7 +154,7 @@
       "clipSize": 15,
       "spareMags": 3,
       "reserveMax": 60,
-      "reloadTime": 1.0,
+      "reloadTime": 0.7,
       "fireCooldown": 0.17,
       "dryFireCooldown": 0.3,
       "damage": 16,
@@ -167,7 +167,7 @@
       "clipSize": 30,
       "spareMags": 4,
       "reserveMax": 120,
-      "reloadTime": 1.6,
+      "reloadTime": 1.0,
       "fireCooldown": 0.08,
       "dryFireCooldown": 0.3,
       "damage": 9,
@@ -198,7 +198,7 @@
       "dryFireCooldown": 0.3,
       "damage": 11,
       "pellets": 6,
-      "bulletSpeed": 15,
+      "bulletSpeed": 20,
       "spread": 0.22,
       "enemy": {
         "cooldown": [
@@ -1364,7 +1364,14 @@ const SFX={
   ui(){tone(700,700,0.05,'square',0.08);},
   win(){[440,660,880,1100].forEach((f,i)=>setTimeout(()=>tone(f,f,0.18,'square',0.15),i*140));},
   die(){tone(200,30,1.2,'sawtooth',0.3);},
-  boom(){noiseBurst(0.4,0.7,300);tone(120,28,0.45,'sawtooth',0.3);}
+  boom(){noiseBurst(0.4,0.7,300);tone(120,28,0.45,'sawtooth',0.3);},
+  // reload / handling sounds
+  reloadOut(){noiseBurst(0.06,0.28,900);tone(560,260,0.08,'square',0.1);},        // mag release + pull
+  reloadIn(){noiseBurst(0.05,0.32,1500);tone(880,420,0.07,'square',0.12);},       // mag seated + slap
+  shellLoad(){noiseBurst(0.035,0.22,750);tone(320,190,0.06,'triangle',0.15);},    // one shell into the tube
+  pumpRack(){noiseBurst(0.06,0.38,550);tone(430,240,0.08,'square',0.13);},        // pump cycle after the last shell
+  holster(){tone(420,250,0.07,'triangle',0.1);noiseBurst(0.04,0.12,500);},        // weapon tucked away
+  drawGun(){noiseBurst(0.05,0.2,2600);tone(500,900,0.07,'sawtooth',0.06);},       // weapon drawn
 };
 
 /* ===== module: 04-input.js ===== */
@@ -1385,15 +1392,21 @@ addEventListener('keydown',e=>{
     if(mode==='win')levelIndex=(levelIndex+1)%LEVELS.length;   // next contract
     initGame();mode='brief';SFX.ui();
   }
-  if(e.code==='KeyR'&&mode==='play'&&!paused)startReload();
-  if(e.code==='KeyG'&&mode==='play'&&!paused)toggleGrenade();
-  if(e.code==='KeyE'&&mode==='play'&&!paused)tryInteract();
+  if(e.code==='KeyR'&&mode==='play'&&!paused&&!invOpen)startReload();
+  if(e.code==='KeyG'&&mode==='play'&&!paused&&!invOpen)toggleGrenade();
+  if(e.code==='KeyE'&&mode==='play'&&!paused&&!invOpen)tryInteract();
+  if(e.code==='KeyH'&&mode==='play'&&!paused&&!invOpen&&!player.dead)toggleHolster();
+  if(e.code==='KeyI'&&mode==='play'&&!paused&&!player.dead){invOpen=!invOpen;SFX.ui();}
+  if(invOpen&&mode==='play'&&e.code.indexOf('Digit')===0){        // 1..9 picks a weapon in the inventory view
+    const n=parseInt(e.code.slice(5),10)-1;
+    if(n<player.weapons.length)selectWeapon(n);
+  }
   if(e.code==='Space'&&mode==='hack')hackPress();
   if(mode==='menu')menuKey(e.code);
   if(mode==='pin')pinKey(e.code);
   if(mode==='inbox')inboxKey(e.code);
   if(e.code==='F3')fpsShow=!fpsShow;
-  if(e.code==='Escape'&&mode==='play')player.throwMode=false;
+  if(e.code==='Escape'&&mode==='play'){if(invOpen)invOpen=false;else player.throwMode=false;}
   if(e.code==='Escape'&&mode==='menu'){menu=null;mode='play';}
   if(e.code==='Escape'&&mode==='pin'){pin=null;mode='play';}
   if(e.code==='Enter')onAction();
@@ -1406,6 +1419,7 @@ addEventListener('mousedown',e=>{
   if(mode==='menu'){menuClickAt(mouse.x,mouse.y);return;}
   if(mode==='pin'){pinClick(mouse.x,mouse.y);return;}
   if(mode==='inbox'){inboxClickAt(mouse.x,mouse.y);return;}
+  if(mode==='play'&&invOpen){invClickAt(mouse.x,mouse.y);return;}
   onAction();
 });
 addEventListener('mouseup',e=>{if(e.button===0)mouse.down=false;});
@@ -1425,6 +1439,7 @@ let missionT=0, discovered=false, winT=0, dieT=0, hintT=0, prevFire=false;
 let stats, winPlayed=false, spotCd=0;
 let interactables=[], nearInteract=null, hack=null, notice=null;
 let menu=null,menuSel=0,pin=null,inbox=null;
+let invOpen=false;                                        // field inventory view (pauses the world)
 let fpsShow=true,fpsVal=0,fpsFrames=0,fpsT=0;
 function initGame(){
   const L=LEVELS[levelIndex]; LVL=L;
@@ -1434,8 +1449,10 @@ function initGame(){
   missionT=0;discovered=false;winT=0;dieT=0;hitFlash=0;shake=0;hintT=7;winPlayed=false;spotCd=0;
   player={x:L.spawn.player[0],y:L.spawn.player[1],ang:-Math.PI/2,hp:PLAYER_CFG.hp,cool:0,muzzle:0,dead:false,walk:0,
           weapons:(PLAYER_CFG.loadout||['pistol']).map(mkWeaponSlot),wi:0,reloading:false,reloadT:0,
-          grenades:PLAYER_CFG.grenade.count,throwMode:false,lastHitT:-99,def:PLAYER_CFG};
+          grenades:PLAYER_CFG.grenade.count,throwMode:false,lastHitT:-99,def:PLAYER_CFG,
+          holstered:true};                                // every level starts with the weapon holstered
   player.weapon=curSlot().id;
+  invOpen=false;
   prevFire=false;
   guards=L.enemies.map(e=>{
     const def=ENEMY_DEFS[e.archetype]||ENEMY_DEFS.guard, r=e.patrol||[e.at];
@@ -1645,13 +1662,30 @@ function switchWeapon(dir){
   SFX.ui();tone(300,520,0.05,'square',0.07);
 }
 addEventListener('wheel',e=>{
-  if(mode==='play'&&!paused&&!player.dead)switchWeapon(e.deltaY>0?1:-1);
+  if(mode==='play'&&!paused&&!invOpen&&!player.dead)switchWeapon(e.deltaY>0?1:-1);
 },{passive:true});
+// direct selection by index (inventory view / number keys)
+function selectWeapon(i){
+  if(player.dead||i<0||i>=player.weapons.length||i===player.wi)return;
+  player.wi=i;
+  player.reloading=false;player.reloadT=0;
+  player.cool=Math.max(player.cool,0.12);
+  player.weapon=curSlot().id;
+  SFX.ui();tone(300,520,0.05,'square',0.07);
+}
+/* ---------------- holster ---------------- */
+function setHolstered(v){
+  if(player.holstered===v)return;
+  player.holstered=v;
+  player.reloading=false;player.reloadT=0;            // handling a weapon cancels any reload
+  if(v)SFX.holster();else SFX.drawGun();
+}
+function toggleHolster(){if(!player.dead)setHolstered(!player.holstered);}
 function startReload(){
   const slot=curSlot(),W=curW();
-  if(player.dead||player.reloading||slot.ammo>=W.clipSize||slot.reserve<=0)return;
+  if(player.dead||player.holstered||player.reloading||slot.ammo>=W.clipSize||slot.reserve<=0)return;
   player.reloading=true;player.reloadT=W.reloadTime;
-  tone(700,300,0.06,'square',0.1);                    // mag out
+  SFX.reloadOut();                                    // mag out
 }
 function damageGuard(g,dmg){
   stats.hits++;
@@ -1712,20 +1746,23 @@ function updatePlayer(dt){
     if(player.reloadT<=0){
       if(W.shellByShell&&slot.ammo<W.clipSize&&slot.reserve>0){
         slot.ammo++;slot.reserve--;                    // shotgun: load one shell at a time
-        tone(950,520,0.05,'square',0.09);
+        SFX.shellLoad();                               // shell pushed into the tube
         if(slot.ammo<W.clipSize&&slot.reserve>0)player.reloadT=W.reloadTime;   // chain the next shell
-        else player.reloading=false;
+        else{player.reloading=false;SFX.pumpRack();}   // tube full: cycle the pump
       }else{
         player.reloading=false;
         const take=Math.min(W.clipSize-slot.ammo,slot.reserve);
         slot.ammo+=take;slot.reserve-=take;
-        tone(1300,600,0.06,'square',0.14);               // mag seated
+        SFX.reloadIn();                                // mag swapped in
       }
     }
   }
   // firing: SMG (auto) fires while the button is held; pistol (semi) is one press = one shot
   const fireDown=!!(mouse.down||keys.Space);
-  const canFire=player.cool<=0&&!player.reloading&&!player.throwMode;
+  // a holstered weapon can't fire: the press that draws it is consumed, never fired
+  let skipFire=false;
+  if(player.holstered&&fireDown){setHolstered(false);skipFire=true;}
+  const canFire=!skipFire&&player.cool<=0&&!player.reloading&&!player.throwMode&&!player.holstered;
   if(canFire&&(W.auto?fireDown:(fireDown&&!prevFire))){
     if(slot.ammo>0){
       player.cool=W.fireCooldown;
@@ -1916,7 +1953,7 @@ function update(dt){
     if(hack.timeLeft<=0)hackFail();
     return;
   }
-  if(mode!=='play'||paused)return;
+  if(mode!=='play'||paused||invOpen)return;            // the inventory view freezes the world simulation
   missionT+=dt;hintT-=dt;
   updatePlayer(dt);
   updateGuards(dt);
@@ -2448,9 +2485,18 @@ function drawHuman(cx,cy,e,kind){
     ctx.beginPath();ctx.arc(cx-4.6,cy-15+bob*0.3,1.9,0,6.283);ctx.fill();
     ctx.beginPath();ctx.arc(cx+4.6,cy-15+bob*0.3,1.9,0,6.283);ctx.fill();
   }
-  // aiming arm + support arm
+  // aiming arm + support arm (the player carries a holstered weapon: arms hang at the sides)
+  const holstered=(kind==='player'&&player.holstered);
   const shx=cx+dx*2.2, shy=cy-15+bob*0.3;
   const hx=shx+dx*8, hy=shy+dy*5.5;
+  if(holstered){
+    ctx.strokeStyle=P.out;ctx.lineWidth=3;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(cx-3.4,cy-15+bob*0.3);ctx.lineTo(cx-4.6,cy-8.5+sw*0.4);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(cx+3.4,cy-15+bob*0.3);ctx.lineTo(cx+4.6,cy-8.5-sw*0.4);ctx.stroke();
+    ctx.fillStyle=P.skin;
+    ctx.beginPath();ctx.arc(cx-4.6,cy-8+sw*0.4,1.5,0,6.283);ctx.fill();
+    ctx.beginPath();ctx.arc(cx+4.6,cy-8-sw*0.4,1.5,0,6.283);ctx.fill();
+  }else{
   ctx.strokeStyle=P.out;ctx.lineWidth=3;ctx.lineCap='round';
   ctx.beginPath();ctx.moveTo(shx,shy);ctx.lineTo(hx,hy);ctx.stroke();
   ctx.strokeStyle=P.out2;ctx.lineWidth=2.6;
@@ -2490,6 +2536,7 @@ function drawHuman(cx,cy,e,kind){
     ctx.fillRect(5.6,-1.3,1.2,2.6);    // muzzle glint
   }
   ctx.restore();
+  }
   // head: hair + face turned toward aim
   const hy2=cy-21+bob*0.6;
   ctx.fillStyle=P.hair;
@@ -2511,7 +2558,7 @@ function drawHuman(cx,cy,e,kind){
     ctx.beginPath();ctx.arc(cx,hy2-1,2.6,Math.PI*1.15,Math.PI*1.85);ctx.stroke();
   }
   // muzzle flash at the pistol
-  if(e.muzzle>0){
+  if(e.muzzle>0&&!holstered){
     const mx2=hx+dx*7.5,my2=hy+dy*7.5;
     ctx.fillStyle='rgba(255,240,180,.95)';
     ctx.shadowColor='#ffd76a';ctx.shadowBlur=12;
@@ -3243,6 +3290,7 @@ function render(){
     ctx.fillRect(0,0,cw,chh);
   }
   if(mode!=='title'&&mode!=='brief')drawHUD(time);
+  if(mode==='play'&&invOpen&&!player.dead)drawInventory(time);
   if(mode==='hack'&&hack)drawHack(time);
   if(mode==='menu'&&menu)drawMenu(time);
   if(mode==='pin'&&pin)drawPin(time);
@@ -3257,6 +3305,100 @@ function render(){
     ctx.fillText('— PAUSED —',cw/2,chh/2);
     ctx.font='13px "Courier New",monospace';ctx.fillStyle='#7fa8b8';
     ctx.fillText('PRESS P TO RESUME',cw/2,chh/2+30);
+  }
+}
+
+/* ===== module: 19b-overlay-inventory.js ===== */
+// ============================================================
+// HOSTILE TAKEOVER — module 19b-overlay-inventory
+// (assembled in order by build_html.py; see template.html)
+// ============================================================
+
+/* ---------------- field inventory view ([I] — pauses the world) ---------------- */
+const INV={w:470,rowH:34};
+function invRows(){return player.weapons.length;}
+function invPanelY(){return 120;}
+function invRowRect(i){
+  const x0=(cw-INV.w)/2, y0=invPanelY()+86+i*INV.rowH;
+  return {x:x0+18,y:y0,w:INV.w-36,h:INV.rowH-6};
+}
+function drawInventory(time){
+  // dimmed backdrop
+  ctx.fillStyle='rgba(3,6,12,.66)';
+  ctx.fillRect(0,0,cw,chh);
+  const x0=(cw-INV.w)/2, rows=invRows();
+  const h=86+rows*INV.rowH+92;
+  const y0=invPanelY();
+  // panel
+  ctx.fillStyle='rgba(4,10,16,.92)';
+  ctx.fillRect(x0,y0,INV.w,h);
+  ctx.strokeStyle='rgba(25,211,255,.5)';ctx.lineWidth=1;
+  ctx.strokeRect(x0+0.5,y0+0.5,INV.w-1,h-1);
+  ctx.strokeStyle='rgba(25,211,255,.18)';
+  ctx.strokeRect(x0+4.5,y0+4.5,INV.w-9,h-9);
+  ctx.textAlign='left';
+  ctx.font='bold 16px "Courier New",monospace';
+  ctx.fillStyle='#19d3ff';
+  ctx.shadowColor='#19d3ff';ctx.shadowBlur=8;
+  ctx.fillText('FIELD INVENTORY',x0+18,y0+32);
+  ctx.shadowBlur=0;
+  const bl=0.55+0.45*Math.sin(time*4);
+  ctx.font='11px "Courier New",monospace';
+  ctx.fillStyle='rgba(255,176,46,'+bl+')';
+  ctx.textAlign='right';
+  ctx.fillText('// SIMULATION PAUSED //',x0+INV.w-18,y0+32);
+  ctx.textAlign='left';
+  ctx.strokeStyle='rgba(25,211,255,.25)';
+  ctx.beginPath();ctx.moveTo(x0+18,y0+44);ctx.lineTo(x0+INV.w-18,y0+44);ctx.stroke();
+  // weapons list
+  for(let i=0;i<rows;i++){
+    const s=player.weapons[i],WW=WEAPONS[s.id],act=(i===player.wi),r=invRowRect(i);
+    ctx.fillStyle=act?'rgba(25,211,255,.14)':'rgba(10,18,26,.85)';
+    ctx.fillRect(r.x,r.y,r.w,r.h);
+    ctx.strokeStyle=act?'rgba(25,211,255,.75)':'rgba(120,140,150,.25)';
+    ctx.strokeRect(r.x+0.5,r.y+0.5,r.w-1,r.h-1);
+    ctx.font='bold 13px "Courier New",monospace';
+    ctx.fillStyle=act?'#e8f6ff':'#7fa8b8';
+    ctx.fillText((i+1)+'  '+WW.name,r.x+12,r.y+20);
+    ctx.textAlign='right';
+    ctx.fillText(s.ammo+' / '+s.reserve,r.x+r.w-12,r.y+20);
+    ctx.textAlign='left';
+    if(act){
+      ctx.font='10px "Courier New",monospace';
+      ctx.fillStyle='#27e6a0';
+      ctx.fillText('\u25B8 ACTIVE',r.x+r.w-170,r.y+20);
+    }
+  }
+  // gear rows
+  let gy=invPanelY()+86+rows*INV.rowH+8;
+  ctx.font='13px "Courier New",monospace';
+  ctx.fillStyle='#7fa8b8';
+  ctx.fillText('FRAG GRENADES',((cw-INV.w)/2)+30,gy+14);
+  ctx.textAlign='right';
+  ctx.fillStyle='#27e6a0';
+  ctx.fillText('\u00D7 '+player.grenades,((cw-INV.w)/2)+INV.w-30,gy+14);
+  gy+=26;
+  ctx.textAlign='left';
+  ctx.fillStyle='#7fa8b8';
+  ctx.fillText('VITALS',((cw-INV.w)/2)+30,gy+14);
+  ctx.textAlign='right';
+  ctx.fillStyle=player.hp>50?'#22e6ff':'#ff3b3b';
+  ctx.fillText(Math.ceil(player.hp)+'%',((cw-INV.w)/2)+INV.w-30,gy+14);
+  gy+=30;
+  ctx.textAlign='center';
+  ctx.font='11px "Courier New",monospace';
+  ctx.fillStyle='#5d7688';
+  ctx.fillText('CORP ACCOUNT: '+creditsLoad()+' CR',cw/2,gy+8);
+  gy+=24;
+  ctx.fillStyle='#9fb8c8';
+  ctx.font='bold 11px "Courier New",monospace';
+  ctx.fillText('[I] / [ESC] CLOSE   \u00B7   CLICK OR [1-'+rows+'] SELECT WEAPON',cw/2,gy+8);
+  ctx.textAlign='left';
+}
+function invClickAt(mx,my){
+  for(let i=0;i<invRows();i++){
+    const r=invRowRect(i);
+    if(mx>=r.x&&mx<=r.x+r.w&&my>=r.y&&my<=r.y+r.h){selectWeapon(i);return;}
   }
 }
 
@@ -3370,10 +3512,16 @@ function drawHUD(time){
   }
   // active weapon + frag grenades row
   ctx.font='bold 16px "Courier New",monospace';
-  ctx.fillStyle=slot.id==='smg'?'#19d3ff':'#ffb02e';
-  ctx.fillText(CW.name,22,chh-60);
+  if(player.holstered){
+    ctx.fillStyle='rgba(159,184,200,.9)';
+    ctx.fillText('HOLSTERED',22,chh-60);
+  }else{
+    ctx.fillStyle=slot.id==='smg'?'#19d3ff':'#ffb02e';
+    ctx.fillText(CW.name,22,chh-60);
+  }
+  ctx.font='bold 16px "Courier New",monospace';
   ctx.fillStyle='#e8f6ff';
-  ctx.fillText(slot.ammo+' / '+slot.reserve,94,chh-60);
+  ctx.fillText(slot.ammo+' / '+slot.reserve,player.holstered?124:94,chh-60);
   ctx.fillStyle='#27e6a0';
   ctx.fillText('FRAG',198,chh-60);
   for(let i=0;i<PLAYER_CFG.grenade.count;i++){                          // grenade icons
@@ -3451,14 +3599,14 @@ function drawHUD(time){
   ctx.fillText('NEUTRALIZED: '+stats.kills,cw-16,chh-42);
   ctx.fillText('T+'+fmtTime(missionT),cw-16,chh-26);
   ctx.fillStyle='#39506080';
-  ctx.fillText('[M] SOUND  [P] PAUSE',cw-16,chh-10);
+  ctx.fillText('[M] SOUND  [P] PAUSE  [H] HOLSTER  [I] INVENTORY',cw-16,chh-10);
   ctx.textAlign='left';
   // hint
   if(hintT>0&&mode==='play'){
     ctx.textAlign='center';
     ctx.font='13px "Courier New",monospace';
     ctx.fillStyle='rgba(159,184,200,'+Math.min(1,hintT)+')';
-    ctx.fillText('WASD MOVE \u00B7 MOUSE AIM \u00B7 CLICK/SPACE FIRE \u00B7 R RELOAD \u00B7 G FRAG \u00B7 E INTERACT \u00B7 WHEEL SWITCH WEAPON',cw/2,chh-14);
+    ctx.fillText('WASD MOVE \u00B7 MOUSE AIM \u00B7 CLICK/SPACE FIRE \u00B7 R RELOAD \u00B7 H HOLSTER \u00B7 I INVENTORY \u00B7 G FRAG \u00B7 E INTERACT',cw/2,chh-14);
     ctx.textAlign='left';
   }
   drawMinimap();
@@ -3587,8 +3735,8 @@ function drawTitle(time){
   ctx.fillStyle='#395060';
   ctx.font='12px "Courier New",monospace';
   ctx.fillText('WASD / ARROWS — MOVE   \u00B7   MOUSE — AIM   \u00B7   CLICK / SPACE — FIRE   \u00B7   R — RELOAD   \u00B7   G — FRAG',cw/2,chh*0.82);
-  ctx.fillText('E — INTERACT   \u00B7   MOUSE WHEEL — SWITCH WEAPON   \u00B7   P — PAUSE   \u00B7   M — SOUND',cw/2,chh*0.82+18);
-  ctx.fillText('P — PAUSE   \u00B7   M — SOUND   \u00B7   R — RESTART AFTER DEATH/VICTORY',cw/2,chh*0.82+18);
+  ctx.fillText('E — INTERACT   \u00B7   MOUSE WHEEL — SWITCH WEAPON   \u00B7   H — HOLSTER   \u00B7   I — INVENTORY   \u00B7   P — PAUSE   \u00B7   M — SOUND',cw/2,chh*0.82+18);
+  ctx.fillText('R — RESTART AFTER DEATH / VICTORY',cw/2,chh*0.82+36);
 }
 function drawPortrait(x,y){
   ctx.fillStyle='#1a222e';
