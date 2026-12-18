@@ -290,6 +290,7 @@
   {
     "id": "level_01",
     "name": "BLACKRIDGE DEPOT",
+    "missionType": "ASSASSINATION",
     "contract": "7734",
     "seed": 1337,
     "map": {
@@ -1385,9 +1386,11 @@ const keys={};
 const mouse={x:cw/2,y:chh/2,down:false};
 addEventListener('keydown',e=>{
   keys[e.code]=true;
+  const wasSelect=(mode==='select');          // remember: Enter may be consumed by the contract list
   if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].indexOf(e.code)>=0)e.preventDefault();
   if(e.code==='KeyM'){muted=!muted;if(AC&&master)master.gain.value=muted?0:0.5;}
   if(e.code==='KeyP'&&mode==='play')paused=!paused;
+  if(e.code==='Escape'&&mode==='dead'){mode='select';selIdx=levelIndex;SFX.ui();}   // back to the contract list
   if(e.code==='KeyR'&&(mode==='dead'||mode==='win')){
     if(mode==='win')levelIndex=(levelIndex+1)%LEVELS.length;   // next contract
     initGame();mode='brief';SFX.ui();
@@ -1403,19 +1406,21 @@ addEventListener('keydown',e=>{
   }
   if(e.code==='Space'&&mode==='hack')hackPress();
   if(mode==='menu')menuKey(e.code);
+  if(wasSelect)selKey(e.code);                // use the pre-dispatch mode (Escape on death just entered select)
   if(mode==='pin')pinKey(e.code);
   if(mode==='inbox')inboxKey(e.code);
   if(e.code==='F3')fpsShow=!fpsShow;
   if(e.code==='Escape'&&mode==='play'){if(invOpen)invOpen=false;else player.throwMode=false;}
   if(e.code==='Escape'&&mode==='menu'){menu=null;mode='play';}
   if(e.code==='Escape'&&mode==='pin'){pin=null;mode='play';}
-  if(e.code==='Enter')onAction();
+  if(e.code==='Enter'){if(wasSelect)return;onAction();}         // selKey already consumed Enter in the list
 });
 addEventListener('keyup',e=>{keys[e.code]=false;});
 addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY;});
 addEventListener('mousedown',e=>{
   if(e.button!==0)return;
   mouse.down=true;
+  if(mode==='select'){selClickAt(mouse.x,mouse.y);return;}
   if(mode==='menu'){menuClickAt(mouse.x,mouse.y);return;}
   if(mode==='pin'){pinClick(mouse.x,mouse.y);return;}
   if(mode==='inbox'){inboxClickAt(mouse.x,mouse.y);return;}
@@ -1488,7 +1493,7 @@ function initGame(){
 
 function onAction(){
   initAudio();
-  if(mode==='title'){mode='brief';SFX.ui();}
+  if(mode==='title'){mode='select';selIdx=levelIndex;SFX.ui();}
   else if(mode==='brief'){mode='play';player.cool=0.4;SFX.ui();}
   else if(mode==='hack'){hackPress();}
   else if(mode==='menu'){menuChoose(menuSel);}
@@ -3289,13 +3294,14 @@ function render(){
     ctx.fillStyle='rgba(255,0,40,'+(hitFlash*0.3)+')';
     ctx.fillRect(0,0,cw,chh);
   }
-  if(mode!=='title'&&mode!=='brief')drawHUD(time);
+  if(mode!=='title'&&mode!=='brief'&&mode!=='select')drawHUD(time);
   if(mode==='play'&&invOpen&&!player.dead)drawInventory(time);
   if(mode==='hack'&&hack)drawHack(time);
   if(mode==='menu'&&menu)drawMenu(time);
   if(mode==='pin'&&pin)drawPin(time);
   if(mode==='inbox'&&inbox)drawInbox(time);
   if(mode==='title')drawTitle(time);
+  else if(mode==='select')drawSelect(time);
   else if(mode==='brief')drawBrief(time);
   else if(mode==='dead')drawDead(time);
   else if(mode==='win')drawWin(time);
@@ -3731,12 +3737,110 @@ function drawTitle(time){
   const bl=0.5+0.5*Math.sin(time*3);
   ctx.fillStyle='rgba(232,246,255,'+bl+')';
   ctx.font='bold 17px "Courier New",monospace';
-  ctx.fillText('\u25B6 CLICK TO ACCEPT THE CONTRACT \u25C0',cw/2,chh*0.72);
+  ctx.fillText('\u25B6 CLICK TO OPEN THE CONTRACT LIST \u25C0',cw/2,chh*0.72);
   ctx.fillStyle='#395060';
   ctx.font='12px "Courier New",monospace';
   ctx.fillText('WASD / ARROWS — MOVE   \u00B7   MOUSE — AIM   \u00B7   CLICK / SPACE — FIRE   \u00B7   R — RELOAD   \u00B7   G — FRAG',cw/2,chh*0.82);
   ctx.fillText('E — INTERACT   \u00B7   MOUSE WHEEL — SWITCH WEAPON   \u00B7   H — HOLSTER   \u00B7   I — INVENTORY   \u00B7   P — PAUSE   \u00B7   M — SOUND',cw/2,chh*0.82+18);
   ctx.fillText('R — RESTART AFTER DEATH / VICTORY',cw/2,chh*0.82+36);
+}
+/* ---------------- mission select ---------------- */
+let selIdx=0;
+const SEL={w:640,rowH:58,headH:64,footH:52};
+function missionTypeColor(t){
+  switch(t){
+    case 'ASSASSINATION':return '#ff2d6f';
+    case 'PROTECTION':return '#27e6a0';
+    case 'ACQUISITION':return '#ffb02e';
+    default:return '#19d3ff';
+  }
+}
+function selPanelRect(){
+  const h=SEL.headH+LEVELS.length*SEL.rowH+SEL.footH;
+  return {x:(cw-SEL.w)/2,y:Math.max(40,chh/2-h/2),w:SEL.w,h};
+}
+function selRowRect(i){
+  const p=selPanelRect();
+  return {x:p.x+16,y:p.y+SEL.headH+i*SEL.rowH,w:SEL.w-32,h:SEL.rowH-8};
+}
+function selKey(code){
+  if(code==='ArrowUp'||code==='KeyW'){selIdx=(selIdx-1+LEVELS.length)%LEVELS.length;SFX.ui();}
+  else if(code==='ArrowDown'||code==='KeyS'){selIdx=(selIdx+1)%LEVELS.length;SFX.ui();}
+  else if(code==='Enter')selConfirm();
+  else if(code==='Escape'){mode='title';SFX.ui();}
+}
+function selConfirm(){
+  levelIndex=selIdx;
+  initGame();                                  // build the chosen level before the briefing reads it
+  mode='brief';SFX.ui();
+}
+function selClickAt(mx,my){
+  for(let i=0;i<LEVELS.length;i++){
+    const r=selRowRect(i);
+    if(mx>=r.x&&mx<=r.x+r.w&&my>=r.y&&my<=r.y+r.h){selIdx=i;selConfirm();return;}
+  }
+}
+function drawSelect(time){
+  ctx.fillStyle='rgba(3,6,12,.9)';
+  ctx.fillRect(0,0,cw,chh);
+  const p=selPanelRect();
+  ctx.fillStyle='rgba(6,14,22,.95)';
+  ctx.fillRect(p.x,p.y,p.w,p.h);
+  ctx.strokeStyle='rgba(25,211,255,.5)';ctx.lineWidth=1.5;
+  ctx.strokeRect(p.x,p.y,p.w,p.h);
+  ctx.strokeStyle='rgba(255,45,111,.4)';
+  ctx.strokeRect(p.x+4,p.y+4,p.w-8,p.h-8);
+  ctx.textAlign='left';
+  ctx.font='bold 16px "Courier New",monospace';
+  ctx.fillStyle='#19d3ff';
+  ctx.shadowColor='#19d3ff';ctx.shadowBlur=8;
+  ctx.fillText('CONTRACT LIST',p.x+20,p.y+30);
+  ctx.shadowBlur=0;
+  ctx.font='11px "Courier New",monospace';
+  ctx.fillStyle='#5d7688';
+  ctx.textAlign='right';
+  ctx.fillText('SY CORP BLACK BUDGET DIVISION  //  '+LEVELS.length+' ACTIVE CONTRACT'+(LEVELS.length>1?'S':''),p.x+p.w-20,p.y+30);
+  ctx.textAlign='left';
+  ctx.strokeStyle='rgba(25,211,255,.25)';
+  ctx.beginPath();ctx.moveTo(p.x+16,p.y+SEL.headH-8);ctx.lineTo(p.x+p.w-16,p.y+SEL.headH-8);ctx.stroke();
+  for(let i=0;i<LEVELS.length;i++){
+    const L=LEVELS[i],sel=(i===selIdx),r=selRowRect(i);
+    const type=L.missionType||'ASSASSINATION',tc=missionTypeColor(type);
+    ctx.fillStyle=sel?'rgba(25,211,255,.12)':'rgba(10,18,26,.85)';
+    ctx.fillRect(r.x,r.y,r.w,r.h);
+    ctx.strokeStyle=sel?'rgba(25,211,255,.8)':'rgba(120,140,150,.25)';
+    ctx.lineWidth=1;
+    ctx.strokeRect(r.x+0.5,r.y+0.5,r.w-1,r.h-1);
+    if(sel){
+      const bl=0.55+0.45*Math.sin(time*5);
+      ctx.fillStyle='rgba(25,211,255,'+bl+')';
+      ctx.font='bold 15px "Courier New",monospace';
+      ctx.fillText('\u25B6',r.x+10,r.y+26);
+    }
+    ctx.font='bold 15px "Courier New",monospace';
+    ctx.fillStyle=sel?'#e8f6ff':'#9fb8c8';
+    ctx.fillText(L.name,r.x+34,r.y+24);
+    ctx.font='11px "Courier New",monospace';
+    ctx.fillStyle='#5d7688';
+    ctx.fillText('CONTRACT '+L.contract,r.x+34,r.y+40);
+    // mission type badge (right-aligned)
+    ctx.font='bold 12px "Courier New",monospace';
+    const tw=ctx.measureText(type).width;
+    const bx=r.x+r.w-tw-24,by=r.y+r.h/2-11;
+    ctx.fillStyle=sel?'rgba(4,10,16,.9)':'rgba(4,10,16,.7)';
+    ctx.fillRect(bx-8,by,tw+16,22);
+    ctx.strokeStyle=tc;ctx.strokeRect(bx-7.5,by+0.5,tw+15,21);
+    ctx.fillStyle=tc;
+    ctx.shadowColor=tc;ctx.shadowBlur=sel?6:0;
+    ctx.fillText(type,bx,by+15);
+    ctx.shadowBlur=0;
+  }
+  const bl2=0.5+0.5*Math.sin(time*3);
+  ctx.textAlign='center';
+  ctx.font='bold 12px "Courier New",monospace';
+  ctx.fillStyle='rgba(25,211,255,'+bl2+')';
+  ctx.fillText('\u25B6 ENTER / CLICK TO OPEN THE BRIEFING \u25C0   \u00B7   [W/S] SELECT   \u00B7   [ESC] BACK',cw/2,p.y+p.h-20);
+  ctx.textAlign='left';
 }
 function drawPortrait(x,y){
   ctx.fillStyle='#1a222e';
@@ -3809,7 +3913,7 @@ function drawDead(time){
   const bl=0.5+0.5*Math.sin(time*3);
   ctx.fillStyle='rgba(232,246,255,'+bl+')';
   ctx.font='bold 15px "Courier New",monospace';
-  ctx.fillText('PRESS R TO RETRY',cw/2,chh*0.42+80);
+  ctx.fillText('PRESS R TO RETRY   \u00B7   [ESC] RETURN TO CONTRACT LIST',cw/2,chh*0.42+80);
 }
 function drawWin(time){
   ctx.fillStyle='rgba(2,8,10,.82)';
